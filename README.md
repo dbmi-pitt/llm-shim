@@ -55,7 +55,23 @@ docker compose up --build
 
 `compose.yaml` mounts `./data` to `/config`, and the container reads config from `/config/config.yaml`.
 It publishes only `127.0.0.1:8000` by default. Set `LLM_SHIM_API_KEYS` in the
-shell or an orchestrator secret, never in the Compose file.
+shell or an orchestrator secret, never in the Compose file. For Bedrock with
+static credentials, Compose also forwards `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN`, and the AWS region from
+the shell. For example:
+
+```bash
+export AWS_ACCESS_KEY_ID='...'
+export AWS_SECRET_ACCESS_KEY='...'
+export AWS_DEFAULT_REGION='us-west-2'
+docker compose up --build
+```
+
+Prefer an EC2/ECS IAM role when possible. The AWS variables are optional, so
+the AWS SDK can use its normal role-based credential provider chain instead.
+The example Bedrock configuration uses that role-based default. If you use
+static credentials, add the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+entries under that provider's `env` mapping.
 
 ## Security and deployment
 

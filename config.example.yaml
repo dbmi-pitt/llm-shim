@@ -25,11 +25,11 @@ providers:
     # Non-secret provider settings may live here.
     environment:
       AWS_DEFAULT_REGION: "us-west-2"
-    # IAM roles are preferred. If static credentials are unavoidable, references
-    # below name runtime variables; they are not credential values.
-    env:
-      AWS_ACCESS_KEY_ID: "AWS_ACCESS_KEY_ID"
-      AWS_SECRET_ACCESS_KEY: "AWS_SECRET_ACCESS_KEY"
+    # IAM roles are preferred and work without static credentials. If static
+    # credentials are unavoidable, uncomment these runtime-variable references.
+    # env:
+    #   AWS_ACCESS_KEY_ID: "AWS_ACCESS_KEY_ID"
+    #   AWS_SECRET_ACCESS_KEY: "AWS_SECRET_ACCESS_KEY"
 
   google-gla:
     chat_models: ["gemini-*"]
