@@ -19,6 +19,7 @@ from llm_shim.api.schemas.openai import (
 from llm_shim.core.config import Settings, TeiProviderSettings, get_settings
 from llm_shim.core.exceptions import BadRequestError, ProviderCallError
 from llm_shim.core.utils import environment_override_lock, patched_environ
+from llm_shim.services.openai_compatible import compatible_provider, embeddings
 
 logger = logging.getLogger(__name__)
 
@@ -176,35 +177,55 @@ class EmbeddingsService:
         inputs = [request.input] if isinstance(request.input, str) else request.input
 
         try:
-            async with environment_override_lock:
-                with patched_environ(
-                    provider.environment_overrides()
-                    if hasattr(provider, "environment_overrides")
-                    else provider.env
-                ):
-                    if provider.backend == "tei":
-                        if request.dimensions is not None:
-                            raise BadRequestError(
-                                "TEI providers do not support request-level dimensions"
+            if provider.backend == "openai_compatible":
+                if model_settings and model_settings.get("truncate") is not None:
+                    raise BadRequestError(
+                        "OpenAI-compatible truncation is not supported"
+                    )
+                if model_settings:
+                    model_settings = cast(
+                        EmbeddingSettings,
+                        {
+                            key: value
+                            for key, value in model_settings.items()
+                            if key == "dimensions"
+                        },
+                    )
+                async with compatible_provider(provider.openai_compatible) as upstream:
+                    vectors, usage = await embeddings(
+                        resolved_model, upstream, inputs, model_settings
+                    )
+            else:
+                async with environment_override_lock:
+                    with patched_environ(
+                        provider.environment_overrides()
+                        if hasattr(provider, "environment_overrides")
+                        else provider.env
+                    ):
+                        if provider.backend == "tei":
+                            if request.dimensions is not None:
+                                raise BadRequestError(
+                                    "TEI providers do not support request-level "
+                                    "dimensions"
+                                )
+                            if provider.tei is None:
+                                raise BadRequestError(
+                                    "TEI provider is missing tei configuration"
+                                )
+                            vectors, usage = await self._run_tei_embeddings(
+                                tei_settings=provider.tei,
+                                inputs=inputs,
                             )
-                        if provider.tei is None:
-                            raise BadRequestError(
-                                "TEI provider is missing tei configuration"
+                        else:
+                            vectors, usage = await self._run_embeddings(
+                                model_name=configured_model,
+                                inputs=inputs,
+                                model_settings=model_settings,
                             )
-                        vectors, usage = await self._run_tei_embeddings(
-                            tei_settings=provider.tei,
-                            inputs=inputs,
-                        )
-                    else:
-                        vectors, usage = await self._run_embeddings(
-                            model_name=configured_model,
-                            inputs=inputs,
-                            model_settings=model_settings,
-                        )
         except BadRequestError, ProviderCallError:
             raise
         except Exception as error:
-            logger.exception("Embeddings failed for %s", configured_model)
+            logger.error("Embeddings failed for %s", configured_model)
             raise ProviderCallError("Provider embeddings failed") from error
 
         logger.info(

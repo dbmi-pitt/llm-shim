@@ -6,6 +6,7 @@ import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import (
@@ -60,17 +61,42 @@ class TeiProviderSettings(BaseModel):
     input_prefix_template: str | None = None
 
 
+class OpenAICompatibleSettings(BaseModel):
+    """Server-controlled endpoint and credential reference."""
+
+    base_url: str
+    api_key_env: str
+
+    @model_validator(mode="after")
+    def validate_endpoint(self) -> OpenAICompatibleSettings:
+        """Reject ambiguous URLs and empty credential references."""
+        parsed = urlsplit(self.base_url)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("Invalid OpenAI-compatible base URL")
+        if not self.api_key_env.strip() or self.api_key_env != self.api_key_env.strip():
+            raise ValueError("api_key_env must name an environment variable")
+        return self
+
+
 class ProviderSettings(BaseModel):
     """Configuration for a single provider routing entry."""
 
     chat_models: str | list[str] = Field(default_factory=list)
     embedding_models: str | list[str] = Field(default_factory=list)
-    backend: Literal["pydantic_ai", "tei"] = "pydantic_ai"
+    backend: Literal["pydantic_ai", "tei", "openai_compatible"] = "pydantic_ai"
     environment: dict[str, str] = Field(default_factory=dict)
     env: dict[str, str] = Field(default_factory=dict)
     chat_model_settings: dict[str, Any] = Field(default_factory=dict)
     embedding_model_settings: dict[str, Any] = Field(default_factory=dict)
     tei: TeiProviderSettings | None = None
+    openai_compatible: OpenAICompatibleSettings | None = None
 
     @model_validator(mode="after")
     def validate_models(self) -> ProviderSettings:
@@ -91,6 +117,16 @@ class ProviderSettings(BaseModel):
                 raise ValueError("TEI providers only support embedding_models")
             if self.tei is None:
                 raise ValueError("TEI providers must define tei settings")
+        if self.backend == "openai_compatible" and self.openai_compatible is None:
+            raise ValueError(
+                "OpenAI-compatible providers must define endpoint settings"
+            )
+        if self.backend == "openai_compatible":
+            dimensions = self.embedding_model_settings.get("dimensions")
+            if dimensions is not None and (
+                type(dimensions) is not int or dimensions < 1
+            ):
+                raise ValueError("Embedding dimensions must be a positive integer")
         if self.environment.keys() & self.env.keys():
             raise ValueError("environment and env may not set the same variable")
         return self
