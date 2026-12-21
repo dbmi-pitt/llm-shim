@@ -223,3 +223,67 @@ curl -s http://localhost:8000/v1/models \
 - pydantic-ai providers and model naming: [docs](https://ai.pydantic.dev/models/)
 
 This project is a thin shim that routes OpenAI-compatible requests to pydantic-ai providers. Those docs will serve you better on how to make requests and configure providers.
+
+## DeepInfra and OpenAI-compatible endpoints
+
+Create a DeepInfra account, enable API access and obtain an API key from the
+[DeepInfra dashboard](https://deepinfra.com/). Supply it as `DEEPINFRA_API_KEY`
+through your secret store or shell; use a separate `LLM_SHIM_API_KEYS` value for
+clients authenticating to the shim. Compose passes both values into the container.
+Copy the `deepinfra` entry from `config.example.yaml` into your configuration.
+The `openai_compatible.base_url` and `api_key_env` are administrator-controlled;
+clients cannot select an endpoint or credential. The credential reference names
+an environment variable, not a literal secret. An empty or missing value fails
+closed. Any OpenAI-compatible service can use this backend with its own provider
+name, endpoint, key reference and allowlisted models.
+
+For a shim listening at `localhost:8000` (set `SHIM_KEY` to the inbound key):
+
+```sh
+curl http://localhost:8000/v1/chat/completions \
+  -H "Authorization: Bearer $SHIM_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"deepinfra:meta-models/Muse-Glimmer-30B","messages":[{"role":"user","content":"Say hello"}]}'
+curl http://localhost:8000/v1/embeddings \
+  -H "Authorization: Bearer $SHIM_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"deepinfra:Qwen/Qwen3-Embedding-0.6B","input":["alpha","beta"],"dimensions":1024}'
+```
+
+Using the OpenAI Python SDK:
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8000/v1", api_key=os.environ["SHIM_KEY"])
+chat = client.chat.completions.create(
+    model="deepinfra:meta-models/Muse-Glimmer-1.5-30B",
+    messages=[{"role": "user", "content": "Say hello"}],
+)
+vectors = client.embeddings.create(
+    model="deepinfra:Qwen/Qwen3-Embedding-0.6B", input=["alpha", "beta"], dimensions=1024
+)
+print(chat.choices[0].message.content, len(vectors.data[0].embedding))
+```
+
+For reproducibility, record the provider, model, requested dimensions, input
+formatting, and deployment settings. The backend sends inputs as supplied and
+does not add Qwen instructions or normalize vectors. The example TEI configuration
+adds a query instruction to **every** input; use separate appropriate query and
+document formatting for retrieval. DeepInfra's exact normalization, truncation,
+and support for non-default dimensions are not established here. The shim checks
+the returned dimensions when requested and fails if they differ; provider-specific
+truncation settings are not supported. Do not assume vectors from TEI and
+DeepInfra are interchangeable, even for identically named models.
+
+Chat messages are currently flattened into one user prompt, so system and
+assistant roles are not preserved upstream. Streaming, native tool calling,
+structured output and multimodal input are not supported by the shim, including
+when an upstream model supports them. The compatibility backend passes only
+supported text generation settings and does not support arbitrary extra headers
+or bodies.
+
+Live tests incur API charges and are disabled by default. With synthetic inputs,
+run them only after approving the expense: set `DEEPINFRA_API_KEY` and
+`LLM_SHIM_LIVE_DEEPINFRA=1`, then run
+`uv run --locked pytest tests/services/test_deepinfra_live.py`. Availability and
+output stability depend on the provider.

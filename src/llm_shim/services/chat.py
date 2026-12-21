@@ -20,6 +20,7 @@ from llm_shim.api.schemas.openai import (
 from llm_shim.core.config import Settings, get_settings
 from llm_shim.core.exceptions import ProviderCallError
 from llm_shim.core.utils import environment_override_lock, patched_environ
+from llm_shim.services.openai_compatible import chat_model, compatible_provider
 
 logger = logging.getLogger(__name__)
 
@@ -132,19 +133,30 @@ class ChatService:
             model_settings["max_tokens"] = getattr(security, "default_max_tokens", 1024)
 
         try:
-            async with environment_override_lock:
-                with patched_environ(
-                    provider.environment_overrides()
-                    if hasattr(provider, "environment_overrides")
-                    else provider.env
-                ):
-                    response_text, usage = await self._run_text_model(
-                        model_name=configured_model,
-                        prompt=prompt,
+            if getattr(provider, "backend", "pydantic_ai") == "openai_compatible":
+                model_settings.pop("extra_headers", None)
+                model_settings.pop("extra_body", None)
+                async with compatible_provider(provider.openai_compatible) as upstream:
+                    result = await Agent(
+                        chat_model(resolved_model, upstream),
+                        output_type=str,
                         model_settings=model_settings,
-                    )
+                    ).run(prompt)
+                    response_text, usage = str(result.output), result.usage()
+            else:
+                async with environment_override_lock:
+                    with patched_environ(
+                        provider.environment_overrides()
+                        if hasattr(provider, "environment_overrides")
+                        else provider.env
+                    ):
+                        response_text, usage = await self._run_text_model(
+                            model_name=configured_model,
+                            prompt=prompt,
+                            model_settings=model_settings,
+                        )
         except Exception as error:
-            logger.exception("Chat completion failed for %s", configured_model)
+            logger.error("Chat completion failed for %s", configured_model)
             raise ProviderCallError("Provider chat completion failed") from error
 
         logger.info(

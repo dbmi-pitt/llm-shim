@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ChatMessage(BaseModel):
@@ -95,7 +95,7 @@ class EmbeddingsRequest(BaseModel):
     model: str | None = None
     input: str | list[str]
     encoding_format: Literal["float"] | None = None
-    dimensions: int | None = None
+    dimensions: int | None = Field(default=None, gt=0)
     user: str | None = None
 
 
